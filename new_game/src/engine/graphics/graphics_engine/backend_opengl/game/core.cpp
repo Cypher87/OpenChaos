@@ -3074,6 +3074,26 @@ static void vb_pool_ensure_init()
     }
 }
 
+static void vb_pool_shutdown()
+{
+    if (!s_vb_pool_init)
+        return;
+
+    for (int i = 0; i < GL_VB_POOL_MAX; i++) {
+        GLVertexBuf& buf = s_vb_pool[i];
+        free(buf.data);
+        if (buf.vbo)
+            glDeleteBuffers(1, &buf.vbo);
+        if (buf.ebo)
+            glDeleteBuffers(1, &buf.ebo);
+        if (buf.vao)
+            glDeleteVertexArrays(1, &buf.vao);
+    }
+
+    memset(s_vb_pool, 0, sizeof(s_vb_pool));
+    s_vb_pool_init = false;
+}
+
 void ge_reclaim_vertex_buffers()
 {
     // Mark all buffers as available (end of frame).
@@ -3128,9 +3148,16 @@ void* ge_vb_alloc(uint32_t logsize, void** out_ptr, uint32_t* out_logsize)
     uint32_t needed = vertex_count * 32; // sizeof(GEVertexTL) = 32
 
     if (!best->data || best->capacity < needed) {
-        // Don't free old data — it may still be referenced by DrawSinglePoly
-        // (via m_VB cached during AddToBuckets, before reclaim releases the slot).
-        best->data = (uint8_t*)calloc(1, needed);
+        // A slot is selected only when it is not in use, so no PolyPage can
+        // still reference its previous CPU allocation. Allocate first to keep
+        // the old buffer intact on OOM, then replace it without leaking.
+        uint8_t* new_data = (uint8_t*)calloc(1, needed);
+        if (!new_data) {
+            best->in_use = false;
+            return nullptr;
+        }
+        free(best->data);
+        best->data = new_data;
         best->capacity = needed;
     }
 
@@ -3162,19 +3189,26 @@ void* ge_vb_expand(void* vb, void** out_ptr, uint32_t* out_logsize)
         return buf;
     }
 
-    // Use malloc + memcpy instead of realloc to avoid invalidating old pointer.
-    // Old data stays valid (for any code that cached the pointer) until the
-    // slot is reused in a later frame.
+    // Allocate first so failure preserves the existing buffer. The caller is a
+    // PolyPage: a render bucket for one texture page. It replaces its cached
+    // vertex-data pointer with out_ptr immediately after this call, so the old
+    // allocation has no remaining owner once its contents have been copied.
     uint8_t* new_data = (uint8_t*)calloc(1, needed);
-    if (!new_data)
+    if (!new_data) {
+        if (out_ptr)
+            *out_ptr = buf->data;
+        if (out_logsize)
+            *out_logsize = buf->logsize;
         return vb; // keep old on failure
+    }
 
-    // Don't free old data — it may still be cached by DrawSinglePoly.
+    // Preserve all vertices accumulated before the expansion.
     uint32_t old_size = buf->capacity;
     if (buf->data && old_size > 0) {
         memcpy(new_data, buf->data, old_size);
     }
 
+    free(buf->data);
     buf->data = new_data;
     buf->capacity = needed;
     buf->logsize = new_logsize;
@@ -3946,6 +3980,7 @@ void ge_resize_display()
 SLONG CloseDisplay()
 {
     composition_shutdown();
+    vb_pool_shutdown();
     gl_context_destroy();
     return 1;
 }

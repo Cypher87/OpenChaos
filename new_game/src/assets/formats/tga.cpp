@@ -3,6 +3,7 @@
 #include "engine/io/file.h"
 #include "engine/io/user_data.h" // TGA_save writes to the user data folder
 #include <cstring>
+#include <memory>
 
 // Forward declarations.
 // uc_orig: TGA_load_from_file (fallen/DDLibrary/Source/Tga.cpp)
@@ -189,7 +190,7 @@ TGA_Info TGA_load_from_file(const CBYTE* file, SLONG max_width, SLONG max_height
         return ans;
     }
 
-    if (tga_width > max_width || tga_height > max_height) {
+    if (tga_width <= 0 || tga_height <= 0 || tga_width > max_width || tga_height > max_height) {
         MF_Fclose(fd);
         return ans;
     }
@@ -207,13 +208,18 @@ TGA_Info TGA_load_from_file(const CBYTE* file, SLONG max_width, SLONG max_height
 
         length = (entries * bitsperentry + 7) >> 3;
 
+        // The decoder below addresses the palette as 256 BGR triples. Reject
+        // malformed headers before they can overflow the stack palette buffer.
+        if (entries <= 0 || entries > 256 || bitsperentry != 24 || length > sizeof(pal))
+            goto file_error;
+
         if (fread(&pal[0], 1, length, fd) != length)
             goto file_error;
 
-        UBYTE* buffer = new UBYTE[tga_width * tga_height];
-        if (fread(buffer, 1, tga_width * tga_height, fd) != tga_width * tga_height)
+        std::unique_ptr<UBYTE[]> buffer(new UBYTE[tga_width * tga_height]);
+        if (fread(buffer.get(), 1, tga_width * tga_height, fd) != tga_width * tga_height)
             goto file_error;
-        UBYTE* bp = buffer;
+        UBYTE* bp = buffer.get();
 
         for (i = 0; i < tga_width * tga_height; i++) {
             col = *bp++;
@@ -226,7 +232,6 @@ TGA_Info TGA_load_from_file(const CBYTE* file, SLONG max_width, SLONG max_height
             definitely_no_alpha = 1;
         }
 
-        delete[] buffer;
     } else {
 
         if (tga_pixel_depth == 32) {
@@ -236,10 +241,10 @@ TGA_Info TGA_load_from_file(const CBYTE* file, SLONG max_width, SLONG max_height
             definitely_no_alpha = 0;
         } else {
             // Load 24-bit pixels one at a time, inserting a full alpha channel.
-            UBYTE* buffer = new UBYTE[3 * tga_width * tga_height];
-            if (fread(buffer, 1, 3 * tga_width * tga_height, fd) != 3 * tga_width * tga_height)
+            std::unique_ptr<UBYTE[]> buffer(new UBYTE[3 * tga_width * tga_height]);
+            if (fread(buffer.get(), 1, 3 * tga_width * tga_height, fd) != 3 * tga_width * tga_height)
                 goto file_error;
-            UBYTE* bp = buffer;
+            UBYTE* bp = buffer.get();
 
             for (i = 0; i < tga_width * tga_height; i++) {
                 data[i].blue = *bp++;
@@ -247,8 +252,6 @@ TGA_Info TGA_load_from_file(const CBYTE* file, SLONG max_width, SLONG max_height
                 data[i].red = *bp++;
                 data[i].alpha = 255;
             }
-
-            delete[] buffer;
 
             definitely_no_alpha = 1;
         }

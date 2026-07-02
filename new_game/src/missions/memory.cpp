@@ -29,6 +29,8 @@
 #include "missions/memory.h"
 #include "missions/memory_globals.h"
 
+#include <cstring>
+
 extern void BAT_normal(Thing* p_thing);
 
 // TEXTURE_set — texture set index, defined in assets/texture_globals.cpp.
@@ -69,6 +71,16 @@ extern SLONG EWAY_cam_delay;
 extern SLONG EWAY_cam_speed;
 extern SLONG EWAY_cam_freeze;
 extern SLONG EWAY_cam_cant_interrupt;
+
+// These pools are not part of save_table/mem_all. global_load() calls
+// init_memory() more than once while entering a mission (and again for later
+// missions), so allocating directly into the public pointers leaked the
+// previous pools on every call. Keep ownership separate: load_whole_game() may
+// temporarily point anim_mids into a loaded save buffer while the reusable
+// allocation remains owned here.
+static PrimPoint* s_anim_mids_allocation = NULL;
+static Furniture* s_furniture_allocation = NULL;
+static PrimNormal* s_prim_normal_allocation = NULL;
 
 // uc_orig: init_memory (fallen/Source/memory.cpp)
 void init_memory(void)
@@ -122,10 +134,47 @@ void init_memory(void)
         c0++;
     }
 
-    anim_mids = (PrimPoint*)MemAlloc(256 * sizeof(PrimPoint));
-    // Furniture isn't in the save table, so allocate separately.
-    the_game.Furnitures = (Furniture*)MemAlloc(sizeof(Furniture) * MAX_FURNITURE);
-    prim_normal = (PrimNormal*)MemAlloc(sizeof(PrimNormal) * MAX_PRIM_POINTS);
+    // These pools live outside mem_all. Reuse them across repeated
+    // global_load()/init_memory() calls and clear them to preserve the old
+    // fresh-calloc semantics without leaking one copy per call.
+    if (!s_anim_mids_allocation)
+        s_anim_mids_allocation = (PrimPoint*)MemAlloc(256 * sizeof(PrimPoint));
+    if (!s_furniture_allocation)
+        s_furniture_allocation = (Furniture*)MemAlloc(sizeof(Furniture) * MAX_FURNITURE);
+    if (!s_prim_normal_allocation)
+        s_prim_normal_allocation = (PrimNormal*)MemAlloc(sizeof(PrimNormal) * MAX_PRIM_POINTS);
+
+    ASSERT(s_anim_mids_allocation);
+    ASSERT(s_furniture_allocation);
+    ASSERT(s_prim_normal_allocation);
+
+    memset(s_anim_mids_allocation, 0, 256 * sizeof(PrimPoint));
+    memset(s_furniture_allocation, 0, sizeof(Furniture) * MAX_FURNITURE);
+    memset(s_prim_normal_allocation, 0, sizeof(PrimNormal) * MAX_PRIM_POINTS);
+
+    anim_mids = s_anim_mids_allocation;
+    the_game.Furnitures = s_furniture_allocation;
+    prim_normal = s_prim_normal_allocation;
+}
+
+void shutdown_memory(void)
+{
+    if (mem_all) {
+        MemFree(mem_all);
+        mem_all = NULL;
+        mem_all_size = 0;
+    }
+
+    MemFree(s_anim_mids_allocation);
+    MemFree(s_furniture_allocation);
+    MemFree(s_prim_normal_allocation);
+    s_anim_mids_allocation = NULL;
+    s_furniture_allocation = NULL;
+    s_prim_normal_allocation = NULL;
+
+    anim_mids = NULL;
+    the_game.Furnitures = NULL;
+    prim_normal = NULL;
 }
 
 // Restore keyframe offsets back to pointers (post-load).
@@ -613,9 +662,6 @@ void load_whole_game(CBYTE* gamename)
     extern UWORD player_dlight;
     player_dlight = 0;
 
-    if (mem_all)
-        MemFree(mem_all);
-
     handle = FileOpen(gamename);
     if (handle == FILE_OPEN_ERROR) {
         ASSERT(0);
@@ -627,6 +673,12 @@ void load_whole_game(CBYTE* gamename)
     ASSERT(p_all);
     FileRead(handle, p_all, mem_size);
     FileClose(handle);
+
+    // Keep the current game state alive until the replacement save has been
+    // opened and read. The old order freed mem_all before FileOpen(), leaving
+    // every pool pointer dangling when a quick-load file was missing.
+    if (mem_all)
+        MemFree(mem_all);
 
     mem_all = p_all;
     mem_all_size = mem_size;

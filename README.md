@@ -13,6 +13,9 @@ Unofficial modernization of Urban Chaos (1999, MuckyFoot Productions) — develo
 2. Go to [Releases](https://github.com/UltimaBeaR/OpenChaos/releases), open the **Assets** section of the latest release, and download the archive for your platform (for Windows it's `OpenChaos-v<version>-windows-x64.zip`)
 3. Extract the archive. On Windows: copy `OpenChaos.exe` into your Urban Chaos game folder and run it. For other platforms and full details, see `OpenChaos-readme.txt` inside the downloaded archive
 
+For Winlator glibc on Android handhelds (including Retroid Pocket 5), see
+[`WINLATOR.md`](WINLATOR.md).
+
 ## How OpenChaos differs from the Urban Chaos PC release
 
 OpenChaos is the same Urban Chaos — not a remake or a reimagining, but literally the same game. The changes here aren't meant to alter the experience; they're quality-of-life improvements that make it run and play well on modern systems: no slowdowns, glitches or crashes, proper screen resolutions, comfortable modern controls, and so on.

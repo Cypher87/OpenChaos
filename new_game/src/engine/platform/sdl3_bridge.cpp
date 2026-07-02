@@ -45,6 +45,20 @@ static bool s_use_dwm_flush = false;
 // off-screen extra column is never rendered into. 0 in windowed mode.
 static int s_fullscreen_extra_w = 0;
 
+#ifdef _WIN32
+// Wine exposes this ntdll export in every Wine process. Winlator runs the
+// Windows build through Wine + Box64, so native WDDM/DWM workarounds must not
+// be selected there: Winlator has neither WDDM nor the DWM compositor.
+static bool running_under_wine()
+{
+    static const bool detected = [] {
+        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+        return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+    }();
+    return detected;
+}
+#endif
+
 // SDL event watcher — fires synchronously when SDL_PushEvent is called,
 // including from inside the OS modal resize loop (Windows edge-drag),
 // where our main loop is blocked. We use it to repaint the window with
@@ -175,9 +189,13 @@ bool sdl3_window_create(const char* title, int width, int height, bool fullscree
         SDL_DisplayID display = SDL_GetPrimaryDisplay();
         const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(display);
         if (mode) {
-            width = mode->w + 1; // +1px: dodge the driver's exclusive-fullscreen grab
+            // The width pad is specifically for native Windows/NVIDIA. Under
+            // Wine (including Winlator), use an exact virtual-desktop-sized
+            // borderless window.
+            const bool needs_windows_nvidia_pad = !running_under_wine();
+            width = mode->w + (needs_windows_nvidia_pad ? 1 : 0);
             height = mode->h;
-            fullscreen_padded = true;
+            fullscreen_padded = needs_windows_nvidia_pad;
         }
         flags |= SDL_WINDOW_BORDERLESS;
 #else
@@ -599,9 +617,9 @@ void sdl3_gl_configure_vsync(bool vsync_enabled)
     //      off-by-one frame: direct scan-out bypasses DWM, so the window copy
     //      that the legacy capture reads never updates and goes stale. Cost:
     //      ~1 frame of extra display latency on Windows (FPS unchanged).
-    //   3. vsync_enabled=true, non-Windows → regular driver VSync
-    //      (SetSwapInterval(1)). The WDDM bug is Windows/NVIDIA-only and DwmFlush
-    //      is Windows-only anyway.
+    //   3. vsync_enabled=true, Wine or non-Windows → regular driver VSync
+    //      (SetSwapInterval(1)). The WDDM bug is native Windows/NVIDIA-only;
+    //      Wine/Winlator has no real DWM presentation fence.
     if (!vsync_enabled) {
         SDL_GL_SetSwapInterval(0);
         s_use_dwm_flush = false;
@@ -609,6 +627,16 @@ void sdl3_gl_configure_vsync(bool vsync_enabled)
     }
 
 #ifdef _WIN32
+    if (running_under_wine()) {
+        // DwmFlush is a native-Windows compositor pacing workaround. Wine's
+        // implementation is not a real DWM presentation fence and can return
+        // immediately or introduce erratic pacing. Let SDL/Wine/Zink own the
+        // swap interval instead.
+        SDL_GL_SetSwapInterval(1);
+        s_use_dwm_flush = false;
+        return;
+    }
+
     // Windowed and fullscreen both use the DWM-paced path now. Verified safe
     // against the startup-hang: SetSwapInterval(0) is the proven anti-hang
     // factor (Stage 5 — no hang in any scenario with it), and this is exactly

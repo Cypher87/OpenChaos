@@ -296,6 +296,7 @@ void game_shutdown(void)
 
     AENG_fini();
     ANIM_fini();
+    shutdown_memory();
 }
 
 // uc_orig: make_texture_clumps (fallen/Source/Game.cpp)

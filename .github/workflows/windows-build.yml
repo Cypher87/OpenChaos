@@ -1,0 +1,89 @@
+name: Windows x64 build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Release (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    env:
+      VCPKG_BASELINE: 7d1d86a0786d928fd81c9897ba089422716a0755
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\.vcpkg-bincache
+
+    steps:
+      - name: Check out OpenChaos
+        uses: actions/checkout@v4
+
+      - name: Prepare vcpkg baseline and cache
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_INSTALLATION_ROOT) {
+            throw "VCPKG_INSTALLATION_ROOT is not defined on this runner"
+          }
+
+          git -C $env:VCPKG_INSTALLATION_ROOT fetch --depth=1 origin $env:VCPKG_BASELINE
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-windows-x64-${{ env.VCPKG_BASELINE }}-${{ hashFiles('new_game/vcpkg.json') }}
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          cmake --version
+          ninja --version
+          clang++ --version
+          & "$env:VCPKG_ROOT\vcpkg.exe" version
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake `
+            -S new_game `
+            -B new_game/build `
+            -G "Ninja Multi-Config" `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${{ github.workspace }}\new_game\cmake\clang-x64-windows.cmake" `
+            "-DVCPKG_INSTALLED_DIR=${{ github.workspace }}\new_game\vcpkg_installed" `
+            "-DCMAKE_MAKE_PROGRAM=$((Get-Command ninja).Source)" `
+            -DENABLE_ASAN=OFF `
+            -DDEAD_CODE_REPORT=OFF
+
+      - name: Build Release
+        shell: pwsh
+        run: cmake --build new_game/build --config Release --clean-first
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          $stage = "artifact/OpenChaos-windows-x64"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "new_game/build/Release/OpenChaos.exe" $stage
+          Copy-Item "release/assets/windows-x64/README.txt" "$stage/OpenChaos-readme.txt"
+          Copy-Item "WINLATOR.md" $stage
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenChaos-windows-x64-${{ github.sha }}
+          path: artifact/OpenChaos-windows-x64
+          if-no-files-found: error
+          retention-days: 14

@@ -15,6 +15,15 @@ How to run
 
 The game uses original Urban Chaos assets - they are not included in this archive.
 
+Winlator glibc / Retroid Pocket 5
+---------------------------------
+
+Use this same Windows x64 build in an x86_64/Box64 container. Start with a
+1280x720 container, Turnip (Adreno) + Zink for OpenGL, PulseAudio, and the
+Box64 Compatibility preset. Set the shortcut working directory to the Urban
+Chaos game folder. OpenChaos uses OpenGL 4.1, so the DXVK selection is not the
+renderer used by the game.
+
 Note: a modified game folder is fine. Mods that change game data work as
 usual; mods that replace or patch the original .exe or .dll are simply not
 used by OpenChaos. It's best to remove any leftover mod .dll files from the

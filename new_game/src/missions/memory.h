@@ -40,6 +40,10 @@ void convert_thing_to_pointer(Thing* p_thing);
 // uc_orig: init_memory (fallen/Source/memory.cpp)
 void init_memory(void);
 
+// Releases the central level allocation and the reusable auxiliary pools
+// owned by init_memory(). Call once during application shutdown.
+void shutdown_memory(void);
+
 // Pointer/index conversion for loading: restores all integer offsets back to pointers.
 // uc_orig: convert_index_to_pointers (fallen/Source/memory.cpp)
 void convert_index_to_pointers(void);
